@@ -1,0 +1,13 @@
+{
+  "repo": "pgvector/pgvector",
+  "stars": 21548,
+  "y2038detect_version": "0.9.5",
+  "scanned_at": "2026-12-05T07:13:43Z",
+  "scan_sec": 2.72,
+  "c_files": 19,
+  "c_lines": 12385,
+  "parse_errors": 9632,
+  "scan_errors": 0,
+  "issues": [],
+  "issues_strict": []
+}

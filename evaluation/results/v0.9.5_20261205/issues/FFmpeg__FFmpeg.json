@@ -1,0 +1,13 @@
+{
+  "repo": "FFmpeg/FFmpeg",
+  "stars": 60668,
+  "y2038detect_version": "0.9.5",
+  "scanned_at": "2026-12-05T06:32:00Z",
+  "scan_sec": 821.98,
+  "c_files": 3399,
+  "c_lines": 1550706,
+  "parse_errors": 1073474,
+  "scan_errors": 0,
+  "issues": [],
+  "issues_strict": []
+}

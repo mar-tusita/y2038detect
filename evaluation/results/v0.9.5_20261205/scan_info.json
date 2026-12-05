@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-12-05T06:04:19Z",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "machine": "AMD64",
+  "python_version": "3.12.10",
+  "libclang_version": "18.1.1",
+  "y2038detect_version": "0.9.5",
+  "y2038detect_commit": "557fbbc9b23047d9d064d8de55122ad24cee6948",
+  "y2038detect_dirty": false,
+  "options": [
+    "--json",
+    "--show-parse-errors",
+    "--with-strict"
+  ],
+  "target": null,
+  "host_long_bits": 32,
+  "include_search": [
+    "_stubs"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "repo": "gentilkiwi/mimikatz",
+  "stars": 21596,
+  "y2038detect_version": "0.9.5",
+  "scanned_at": "2026-12-05T07:13:40Z",
+  "scan_sec": 66.94,
+  "c_files": 139,
+  "c_lines": 316085,
+  "parse_errors": 236866,
+  "scan_errors": 0,
+  "issues": [],
+  "issues_strict": []
+}

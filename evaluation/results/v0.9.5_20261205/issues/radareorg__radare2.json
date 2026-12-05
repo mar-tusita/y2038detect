@@ -1,0 +1,13 @@
+{
+  "repo": "radareorg/radare2",
+  "stars": 23991,
+  "y2038detect_version": "0.9.5",
+  "scanned_at": "2026-12-05T07:07:39Z",
+  "scan_sec": 431.17,
+  "c_files": 1386,
+  "c_lines": 875024,
+  "parse_errors": 446016,
+  "scan_errors": 0,
+  "issues": [],
+  "issues_strict": []
+}

@@ -509,7 +509,7 @@ int h = (int)(seconds / secs_hour);   /* 警告なし */
 ```yaml
 repos:
   - repo: https://github.com/mar-tusita/y2038detect
-    rev: v0.9.5
+    rev: v0.9.5.1
     hooks:
       - id: y2038detect
 ```
@@ -532,7 +532,7 @@ pre-commit install
 ```yaml
 repos:
   - repo: https://github.com/mar-tusita/y2038detect
-    rev: v0.9.5
+    rev: v0.9.5.1
     hooks:
       - id: y2038detect
         args: [--compile-commands, build/compile_commands.json]

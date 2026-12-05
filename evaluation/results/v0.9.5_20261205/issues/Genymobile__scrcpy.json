@@ -1,0 +1,13 @@
+{
+  "repo": "Genymobile/scrcpy",
+  "stars": 142789,
+  "y2038detect_version": "0.9.5",
+  "scanned_at": "2026-12-05T06:04:28Z",
+  "scan_sec": 8.08,
+  "c_files": 91,
+  "c_lines": 24160,
+  "parse_errors": 7578,
+  "scan_errors": 0,
+  "issues": [],
+  "issues_strict": []
+}

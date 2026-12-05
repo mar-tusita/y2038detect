@@ -504,7 +504,7 @@ Add the following to `.pre-commit-config.yaml` at your project root:
 ```yaml
 repos:
   - repo: https://github.com/mar-tusita/y2038detect
-    rev: v0.9.5
+    rev: v0.9.5.1
     hooks:
       - id: y2038detect
 ```
@@ -527,7 +527,7 @@ To pass `--compile-commands` or `-I`, use `args:`:
 ```yaml
 repos:
   - repo: https://github.com/mar-tusita/y2038detect
-    rev: v0.9.5
+    rev: v0.9.5.1
     hooks:
       - id: y2038detect
         args: [--compile-commands, build/compile_commands.json]

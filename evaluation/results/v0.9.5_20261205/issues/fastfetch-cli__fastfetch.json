@@ -1,0 +1,13 @@
+{
+  "repo": "fastfetch-cli/fastfetch",
+  "stars": 23003,
+  "y2038detect_version": "0.9.5",
+  "scanned_at": "2026-12-05T07:08:42Z",
+  "scan_sec": 26.62,
+  "c_files": 480,
+  "c_lines": 83140,
+  "parse_errors": 39122,
+  "scan_errors": 0,
+  "issues": [],
+  "issues_strict": []
+}

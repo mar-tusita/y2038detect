@@ -1,0 +1,13 @@
+{
+  "repo": "julycoding/The-Art-Of-Programming-By-July-2nd",
+  "stars": 21511,
+  "y2038detect_version": "0.9.5",
+  "scanned_at": "2026-12-05T07:13:45Z",
+  "scan_sec": 2.73,
+  "c_files": 36,
+  "c_lines": 5263,
+  "parse_errors": 1472,
+  "scan_errors": 0,
+  "issues": [],
+  "issues_strict": []
+}

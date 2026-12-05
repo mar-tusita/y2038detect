@@ -1,0 +1,13 @@
+{
+  "repo": "valinet/ExplorerPatcher",
+  "stars": 32691,
+  "y2038detect_version": "0.9.5",
+  "scanned_at": "2026-12-05T06:42:01Z",
+  "scan_sec": 3.99,
+  "c_files": 23,
+  "c_lines": 28719,
+  "parse_errors": 18439,
+  "scan_errors": 0,
+  "issues": [],
+  "issues_strict": []
+}

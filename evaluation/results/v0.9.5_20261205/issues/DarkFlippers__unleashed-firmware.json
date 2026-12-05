@@ -1,0 +1,13 @@
+{
+  "repo": "DarkFlippers/unleashed-firmware",
+  "stars": 21664,
+  "y2038detect_version": "0.9.5",
+  "scanned_at": "2026-12-05T07:12:28Z",
+  "scan_sec": 103.17,
+  "c_files": 1303,
+  "c_lines": 680949,
+  "parse_errors": 173886,
+  "scan_errors": 0,
+  "issues": [],
+  "issues_strict": []
+}
