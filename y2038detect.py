@@ -24,8 +24,8 @@ except ImportError:
 import clang.cindex
 from clang.cindex import CursorKind, TypeKind
 
-# Bundled minimal stubs — searched last, as a fallback when no system headers
-# are available (e.g. no compiler installed).
+# Bundled minimal stubs. A header the stubs have wins over the system's
+# /usr/include (see _parse_tu()); the others come from the system, if any.
 _STUBS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_stubs')
 
 # Matches "y2038: ignore" (case-insensitive, optional spaces around colon)
@@ -92,7 +92,14 @@ def _compiler_includes() -> tuple:
 
 Issue = namedtuple('Issue', ['file', 'line', 'col', 'message'])
 
-_TIME_TYPEDEFS = frozenset({'time_t'})
+# time_t, and the internal typedefs that system headers use for it, so that
+# detection does not depend on the stubs' declarations (#29):
+#   __time_t        glibc and FreeBSD (struct timespec, struct stat fields)
+#   __darwin_time_t macOS
+#   __time64_t      MSVC (struct _stat64 and friends)
+# MSVC's __time32_t is deliberately left out: it is 32 bits already, so a
+# conversion from it is not the 64-to-32-bit narrowing this tool looks for.
+_TIME_TYPEDEFS = frozenset({'time_t', '__time_t', '__darwin_time_t', '__time64_t'})
 
 # Divisors that semantically represent time units.  A time_t value reduced
 # by % with one of these is guaranteed to fit in int, so narrowing afterward
@@ -181,6 +188,20 @@ def _is_time_type(t: clang.cindex.Type) -> bool:
             break
         t = decl.underlying_typedef_type
     return False
+
+
+def _member_name_as_written(node: clang.cindex.Cursor) -> str:
+    """Return the member name of a MEMBER_REF_EXPR as written in the source.
+
+    glibc defines st_mtime as a macro for st_mtim.tv_sec, so for 'st->st_mtime'
+    node.spelling is 'st_mtim'. The last token of the node's extent is the
+    name the programmer actually wrote ('st_mtime'); use it when it is one of
+    the stat timestamp fields, and fall back to node.spelling otherwise.
+    """
+    tokens = list(node.get_tokens())
+    if tokens and tokens[-1].spelling in _STAT_TIME_FIELDS:
+        return tokens[-1].spelling
+    return node.spelling
 
 
 def _type_kind(t: clang.cindex.Type):
@@ -663,7 +684,11 @@ def _walk(cursor: clang.cindex.Cursor, source_path: str, issues: list, strict: b
             loc = node.location
             if loc.file and os.path.normcase(loc.file.name) == source_path:
                 dest = node.type
-                if _is_narrow_int(dest, strict):
+                # A conversion to time_t itself is never a narrowing. It shows
+                # up when time_t is 'long' (glibc on LP64) and --strict treats
+                # 'long' as narrow, e.g. the lvalue-to-rvalue cast in
+                # 'time_t u = t;' (#29).
+                if _is_narrow_int(dest, strict) and not _is_time_type(dest):
                     # Casting to a *typedef'd* type (e.g. (uint32_t)x, as
                     # opposed to a builtin like (int)x) makes libclang insert
                     # a TYPE_REF child before the operand, referencing the
@@ -699,7 +724,8 @@ def _walk(cursor: clang.cindex.Cursor, source_path: str, issues: list, strict: b
                 children = list(node.get_children())
                 if len(children) == 2:
                     left, right = children
-                    if _is_narrow_int(left.type, strict) and _is_time_type(right.type):
+                    if (_is_narrow_int(left.type, strict) and not _is_time_type(left.type)
+                            and _is_time_type(right.type)):
                         is_bounded = not strict and _is_source_bounded(right, bounded_vars, const_vars)
                         if not is_bounded:
                             issues.append(Issue(
@@ -727,7 +753,7 @@ def _walk(cursor: clang.cindex.Cursor, source_path: str, issues: list, strict: b
                                 col=loc.column,
                                 message=(
                                     f"access to struct stat timestamp field "
-                                    f"'{node.spelling}': filesystem may not "
+                                    f"'{_member_name_as_written(node)}': filesystem may not "
                                     f"preserve timestamps beyond 2038"
                                 ),
                             ))
@@ -805,12 +831,56 @@ def _collect_fs_timestamp_issues(tu, source_path: str, issues: list,
         stack.extend(node.get_children())
 
 
+def _has_target_arg(args) -> bool:
+    """True if args choose a target: '-target X' or '--target=X'.
+
+    The arguments come from --target, -X / extra_clang_args, or a
+    compile_commands.json entry.
+    """
+    for a in args:
+        if a == '-target' or a.startswith('--target='):
+            return True
+    return False
+
+
 def _parse_tu(path: str, extra_args=None, system_includes: bool = True):
     """Return (TranslationUnit, normalized_source_path), or (None, None) on failure."""
     abspath = os.path.abspath(path)
-    # Order: user args → system headers (skipped with --no-system-includes) → stubs
-    system_incs = [f'-I{p}' for p in _compiler_includes()] if system_includes else []
-    args = list(extra_args or []) + system_incs + [f'-I{_STUBS_DIR}', '-Wformat', '-ferror-limit=0']
+    # Arguments: user args → stubs (-I) → compiler paths (-idirafter; skipped
+    # with --no-system-includes or --target).
+    #
+    # The search order clang actually uses on Linux is: user -I → stubs →
+    # /usr/local/include → /usr/include → the compiler's own directory (e.g.
+    # /usr/lib/gcc/.../include). The compiler paths that are also libclang's
+    # default system directories (/usr/include ...) stay at the system
+    # position; -idirafter only moves the compiler's own directory to the end
+    # (checked with -v, #30).
+    #
+    # The stubs come first on purpose (#26): a header the stubs have (time.h,
+    # sys/stat.h, stddef.h, ...) wins over the system's and the compiler's,
+    # so the analysis sees the stubs' time_t (long long) on every platform.
+    # The compiler's directory only fills in headers the stubs lack
+    # (the *intrin.h headers, omp.h, ...). The C standard headers only gcc
+    # had (stdalign.h, stdnoreturn.h, iso646.h) are now in the stubs (#34),
+    # so Windows, which gets no compiler paths, finds them too.
+    #
+    # With --target, the host compiler's paths are not given at all: its
+    # headers do not fit another target, and /usr/include was not a default
+    # directory there, so glibc's headers (time_t = long) came before the
+    # stubs (#30).
+    #
+    # --no-system-includes means "stubs only": -nostdlibinc also drops
+    # libclang's own default directories (/usr/include on Linux), which are
+    # searched even when we pass no compiler paths.
+    extra_args = list(extra_args or [])
+    if not system_includes:
+        system_args = ['-nostdlibinc']
+    elif _has_target_arg(extra_args):
+        system_args = []
+    else:
+        system_args = [f'-idirafter{p}' for p in _compiler_includes()]
+    args = (extra_args + [f'-I{_STUBS_DIR}'] + system_args
+            + ['-Wformat', '-ferror-limit=0'])
     tu = clang.cindex.Index.create().parse(abspath, args=args, options=_PARSE_KEEP_GOING)
     return tu, os.path.normcase(abspath)
 
@@ -1221,8 +1291,9 @@ def main() -> None:
                         help='undefine preprocessor macro (e.g. -U_WIN32)')
     parser.add_argument('--target', dest='target', metavar='TRIPLE', default=None,
                         help='target triple passed to libclang '
-                             '(e.g. x86_64-pc-linux-gnu); '
-                             'changes predefined macros and type sizes')
+                             '(e.g. x86_64-pc-windows-msvc); '
+                             'changes predefined macros and type sizes. '
+                             'The host compiler\'s headers are then not used')
     parser.add_argument('-X', dest='clang_flags', action='append', default=[],
                         metavar='FLAG',
                         help='pass FLAG directly to libclang (may be repeated; '
@@ -1247,8 +1318,9 @@ def main() -> None:
                              '(default: CWD-relative)')
     parser.add_argument('--no-system-includes', dest='no_system_includes',
                         action='store_true',
-                        help='skip compiler auto-detected system headers; '
-                             'use bundled stubs only')
+                        help='do not use system headers (neither compiler '
+                             'auto-detected ones nor libclang defaults such as '
+                             '/usr/include); use bundled stubs and -I paths only')
     parser.add_argument('--show-parse-errors', dest='show_parse_errors',
                         action='store_true',
                         help='print non-fatal libclang parse errors to stderr '

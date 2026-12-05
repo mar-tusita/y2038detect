@@ -97,7 +97,7 @@ python y2038detect.py src/
 | `-I DIR` | Add include search path (multiple allowed) |
 | `-D MACRO` | Define a preprocessor macro (e.g. `-DFOO` or `-DFOO=1`) (multiple allowed) |
 | `-U MACRO` | Undefine a preprocessor macro (e.g. `-U_WIN32`) (multiple allowed) |
-| `--target TRIPLE` | Target triple passed to libclang (e.g. `x86_64-pc-linux-gnu`) |
+| `--target TRIPLE` | Target triple passed to libclang (e.g. `x86_64-pc-windows-msvc`). The headers of the compiler on the platform you run on are then not used ([Checking for problems on Windows or 32-bit platforms](#checking-for-problems-on-windows-or-32-bit-platforms)) |
 | `-X FLAG` | Pass FLAG directly to libclang (may be repeated). Use `=` to attach values starting with `-` (e.g. `-X=-ferror-limit=0`) |
 | `--compile-commands FILE` | Path to `compile_commands.json` (see below) |
 | `--exclude PATTERN` | Exclude files matching PATTERN from directory scans (multiple allowed, see below) |
@@ -106,7 +106,7 @@ python y2038detect.py src/
 | `--no-color` | Force color output off (setting the `NO_COLOR` environment variable has the same effect) |
 | `--format FORMAT` | Output format: `default` (GCC-style) or `github` (GitHub Actions annotations). Auto-detected from the `GITHUB_ACTIONS` env var when omitted |
 | `--json` | Output results as JSON |
-| `--no-system-includes` | Skip compiler auto-detected system headers; use bundled stubs only |
+| `--no-system-includes` | Do not use system headers (neither those auto-detected from the compiler nor libclang's own default paths such as `/usr/include`); use only the bundled stubs and paths given with `-I` |
 | `--show-parse-errors` | Print libclang parse errors (including unresolvable `#include`s) to stderr (default: suppressed). Only prints; it does not change the analysis result |
 | `--strict` | Disable all heuristic suppressions (see below) |
 | `--version` | Print version and exit |
@@ -140,8 +140,21 @@ The tool extracts `-I`, `-D`, `-std=`, and `-isystem` flags from each entry and 
 The tool resolves include paths in the following priority order:
 
 1. **User-specified `-I`** (highest priority)
-2. **System headers** (auto-detected on Linux / macOS if gcc or clang is found)
-3. **Bundled stubs** (`_stubs/` directory) — last resort
+2. **Per-file flags from `compile_commands.json`** (with `--compile-commands`)
+3. **Bundled stubs** (`_stubs/` directory)
+4. **System headers** (such as `/usr/include`; on Windows, those of Visual Studio and the Windows SDK if installed)
+5. **Compiler-specific headers** (such as gcc's intrinsics headers; auto-detected on Linux / macOS if gcc or clang is found)
+
+A header that the bundled stubs provide (`time.h`, `sys/stat.h`, `stddef.h`, ...) takes precedence over the
+system's and the compiler's, so that the analysis sees a 64-bit `time_t` (`long long`) on every platform.
+Headers the stubs do not provide come from the system or the compiler.
+With `--target`, the headers of the compiler on the platform you run on are not used (they do not fit another target).
+
+On Windows with Visual Studio and the Windows SDK installed, libclang finds and uses their headers
+(`windows.h`, `winsock2.h`, `sys/timeb.h`, ...) by itself, even without the `INCLUDE` environment variable. Headers the stubs
+lack then become available, so there can be fewer parse errors and more findings than on a machine without them; files that
+include `windows.h` also take longer to analyze. The same source can therefore give different results depending on whether
+Visual Studio is installed. To analyze with the stubs only (the same results on every machine), use `--no-system-includes`.
 
 ### Scanning FreeBSD Programs
 
@@ -205,6 +218,26 @@ If `gcc` or `clang` is installed, system include paths are **auto-detected** at 
 ```bash
 python y2038detect.py src/timer.c
 ```
+
+#### Checking for problems on Windows or 32-bit platforms
+
+The width of `long` follows the target being analyzed (by default, the platform you run on). On 64-bit
+Linux and macOS, `long` is 64 bits, so `long t = time(NULL);` is not reported (it is with `--strict`).
+On Windows and 32-bit platforms, `long` is 32 bits and the value is truncated after 2038.
+
+To find, on Linux or macOS, the places that would break when the code is built for Windows or a 32-bit
+platform, give the target with `--target`:
+
+```bash
+# Analyze as 64-bit Windows (32-bit long)
+python y2038detect.py --target x86_64-pc-windows-msvc src/
+
+# Analyze as 32-bit Linux
+python y2038detect.py --target i686-pc-linux-gnu src/
+```
+
+`time_t` stays the stubs' 64-bit `long long` under the given target, so assignments to `long` and the
+like are reported as truncations.
 
 ### Project-Specific Headers
 
@@ -471,7 +504,7 @@ Add the following to `.pre-commit-config.yaml` at your project root:
 ```yaml
 repos:
   - repo: https://github.com/mar-tusita/y2038detect
-    rev: v0.9.4
+    rev: v0.9.5
     hooks:
       - id: y2038detect
 ```
@@ -494,7 +527,7 @@ To pass `--compile-commands` or `-I`, use `args:`:
 ```yaml
 repos:
   - repo: https://github.com/mar-tusita/y2038detect
-    rev: v0.9.4
+    rev: v0.9.5
     hooks:
       - id: y2038detect
         args: [--compile-commands, build/compile_commands.json]

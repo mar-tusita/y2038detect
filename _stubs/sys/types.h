@@ -1,7 +1,8 @@
 #pragma once
 #include <time.h>
-typedef unsigned long long size_t;
-typedef long long          ssize_t;
+/* Same width as size_t, from the compiler's own types (see stddef.h). */
+typedef __SIZE_TYPE__      size_t;
+typedef __PTRDIFF_TYPE__   ssize_t;
 typedef unsigned int       uid_t;
 typedef unsigned int       gid_t;
 typedef long long          off_t;

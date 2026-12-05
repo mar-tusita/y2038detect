@@ -162,7 +162,7 @@ def _load_repo_rows(version, results_dir=RESULTS_DIR):
     c_files/c_lines (how much of each repo y2038detect actually scanned --
     repos.json's own size_kb is GitHub's compressed-git-object size, not
     useful for that). Returns None if repos.json is missing (older,
-    un-backfilled results -- see CLAUDE.md's 04_analyze.py notes).
+    un-backfilled results -- see evaluation/CLAUDE.md's 04_analyze.py notes).
 
     A repo present in repos.json can be absent from summary.csv if
     02_scan.py's ScanFailed path skipped writing its record; such rows get

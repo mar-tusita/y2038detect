@@ -3,6 +3,9 @@ typedef int sig_atomic_t;
 typedef void (*sighandler_t)(int);
 sighandler_t signal(int, sighandler_t);
 int raise(int);
+#define SIG_ERR ((sighandler_t)-1)
+#define SIG_DFL ((sighandler_t)0)
+#define SIG_IGN ((sighandler_t)1)
 
 #define MINSIGSTKSZ  2048
 #define SA_INTERRUPT  0x20000000

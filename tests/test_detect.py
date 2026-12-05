@@ -1312,7 +1312,7 @@ class TestArithmeticBounding:
         used as a divisor elsewhere.
 
     Found while investigating real false positives in redis/valkey's
-    localtime.c (see TODO.md)."""
+    localtime.c (see y2038detect-dev issue #1)."""
 
     def _make(self, tmp_path, body):
         src = tmp_path / 't.c'
@@ -1434,7 +1434,7 @@ class TestTimeSinkSuppression:
     def test_variable_already_narrow_not_suppressed(self, tmp_path):
         # Out of scope: the narrowing already happened at the declaration,
         # before the value ever reaches srand(). Forward data-flow tracing
-        # to catch this is a possible future extension (see TODO.md).
+        # to catch this is a possible future extension (see y2038detect-dev issue #1).
         body = 'unsigned int seed = time(NULL);\nsrand(seed);'
         issues = y2038detect.scan(self._make(tmp_path, body))
         assert len(issues) == 1
@@ -1752,11 +1752,9 @@ class TestCompileCommandsIntegration:
 # pyproject.toml config file support
 # ---------------------------------------------------------------------------
 
-import tomllib  # noqa: E402  (available on Python 3.11+; skip tests on 3.10)
-
-pytestmark_tomllib = pytest.mark.skipif(
-    tomllib is None,
-    reason='tomllib not available (Python < 3.11)')
+# tomllib is available on Python 3.11+ only. The tests below are skipped on
+# Python 3.10 by looking at y2038detect.tomllib (None when it is missing);
+# do not import tomllib here, or this whole file fails to load on 3.10 (#32).
 
 
 @pytest.mark.skipif(
@@ -2358,6 +2356,274 @@ class TestScanDual:
 
 
 # ---------------------------------------------------------------------------
+# Bundled stubs: headers that must work together
+# ---------------------------------------------------------------------------
+
+def _stub_only_errors(tmp_path, source, extra_args=()):
+    """Parse with the bundled stubs only and return the Error/Fatal messages.
+
+    system_includes=False drops the compiler's paths; -nostdlibinc also drops
+    libclang's own default ones (/usr/include on Linux), which
+    --no-system-includes alone does not (#26).
+    """
+    src = tmp_path / 'stubs.c'
+    src.write_text(source, encoding='utf-8')
+    tu, _ = y2038detect._parse_tu(str(src), ['-nostdlibinc'] + list(extra_args),
+                                  system_includes=False)
+    return [d.spelling for d in tu.diagnostics
+            if d.severity >= y2038detect.clang.cindex.Diagnostic.Error]
+
+
+class TestStubHeaders:
+    # _stubs/ncurses.h guards its own bool with `#ifndef bool`, which only
+    # works if <stdbool.h> defines bool as a macro, as the C standard says
+    # (C99 7.16, C17 7.18). A typedef there clashed with ncurses.h's
+    # typedef in either include order (#28).
+    @pytest.mark.parametrize('includes', [
+        '#include <stdbool.h>\n#include <ncurses.h>\n',
+        '#include <ncurses.h>\n#include <stdbool.h>\n',
+    ])
+    def test_stdbool_and_ncurses_together(self, tmp_path, includes):
+        errors = _stub_only_errors(tmp_path, includes + 'bool b = true;\n')
+        assert errors == []
+
+    def test_stdbool_bool_is_a_macro(self, tmp_path):
+        errors = _stub_only_errors(
+            tmp_path,
+            '#include <stdbool.h>\n'
+            '#ifndef bool\n#error bool must be a macro\n#endif\n'
+            '_Bool b = true;\n')
+        assert errors == []
+
+    # The stubs take size_t, ssize_t and ptrdiff_t from the compiler's own
+    # types, so they match the target: unsigned long / long on LP64 Linux,
+    # unsigned long long / long long on 64-bit Windows (LLP64). A fixed
+    # `unsigned long long` size_t clashed with gcc's <stddef.h> on Linux (#26).
+    # time_t stays long long on every target: the detection relies on it.
+    @pytest.mark.parametrize('target, size_kind, ssize_kind', [
+        ('x86_64-pc-linux-gnu', 'ULONG', 'LONG'),
+        ('x86_64-pc-windows-msvc', 'ULONGLONG', 'LONGLONG'),
+    ])
+    def test_stub_types_follow_the_target(self, tmp_path, target, size_kind, ssize_kind):
+        src = tmp_path / 'types.c'
+        src.write_text(
+            '#include <time.h>\n#include <sys/types.h>\n'
+            'time_t t; size_t s; ssize_t ss; ptrdiff_t p;\n', encoding='utf-8')
+        tu, _ = y2038detect._parse_tu(str(src), ['-target', target], system_includes=False)
+        errors = [d.spelling for d in tu.diagnostics
+                  if d.severity >= y2038detect.clang.cindex.Diagnostic.Error]
+        assert errors == []
+        kinds = {c.spelling: c.type.get_canonical().kind.name
+                 for c in tu.cursor.get_children()
+                 if c.location.file and c.location.file.name == str(src)}
+        assert kinds['t'] == 'LONGLONG'
+        assert kinds['s'] == size_kind
+        assert kinds['ss'] == ssize_kind
+        assert kinds['p'] == ssize_kind
+
+    # With gcc's directory after the stubs (#30), the stubs' <limits.h>,
+    # <stddef.h> and <math.h> are the ones read on Linux too, so they need
+    # what real code uses from them. 20 files of the evaluation corpus failed
+    # on SHRT_MAX, UCHAR_MAX, UINT_MAX, LONG_MIN, HUGE_VAL and wchar_t.
+    @pytest.mark.parametrize('target, long_bits', [
+        ('x86_64-pc-linux-gnu', 64),
+        ('x86_64-pc-windows-msvc', 32),
+    ])
+    def test_limits_follow_the_target(self, tmp_path, target, long_bits):
+        long_max = (1 << (long_bits - 1)) - 1
+        src = tmp_path / 'limits.c'
+        src.write_text(
+            '#include <limits.h>\n'
+            '_Static_assert(CHAR_BIT == 8, "");\n'
+            '_Static_assert(SCHAR_MIN == -128 && SCHAR_MAX == 127, "");\n'
+            '_Static_assert(UCHAR_MAX == 255, "");\n'
+            '_Static_assert(CHAR_MIN <= 0 && CHAR_MAX >= 127, "");\n'
+            '_Static_assert(SHRT_MIN == -32768 && SHRT_MAX == 32767, "");\n'
+            '_Static_assert(USHRT_MAX == 65535, "");\n'
+            '_Static_assert(INT_MIN == -2147483647 - 1 && INT_MAX == 2147483647, "");\n'
+            '_Static_assert(UINT_MAX == 4294967295U, "");\n'
+            f'_Static_assert(LONG_MAX == {long_max}LL, "");\n'
+            '_Static_assert(LONG_MIN == -LONG_MAX - 1, "");\n'
+            f'_Static_assert(ULONG_MAX == {2 * long_max + 1}ULL, "");\n'
+            '_Static_assert(LLONG_MAX == 9223372036854775807LL, "");\n'
+            '_Static_assert(LLONG_MIN == -LLONG_MAX - 1, "");\n'
+            '_Static_assert(ULLONG_MAX == 18446744073709551615ULL, "");\n'
+            '_Static_assert(MB_LEN_MAX >= 1, "");\n',
+            encoding='utf-8')
+        tu, _ = y2038detect._parse_tu(str(src), ['-target', target], system_includes=False)
+        errors = [d.spelling for d in tu.diagnostics
+                  if d.severity >= y2038detect.clang.cindex.Diagnostic.Error]
+        assert errors == []
+
+    def test_stddef_wchar_t_and_math_huge_val(self, tmp_path):
+        errors = _stub_only_errors(
+            tmp_path,
+            '#include <stddef.h>\n#include <math.h>\n'
+            'wchar_t w = L\'x\';\n'
+            'double h = HUGE_VAL; float hf = HUGE_VALF; long double hl = HUGE_VALL;\n')
+        assert errors == []
+
+    def test_wchar_t_from_stddef_and_wchar_together(self, tmp_path):
+        errors = _stub_only_errors(
+            tmp_path, '#include <stddef.h>\n#include <wchar.h>\nwchar_t w;\n')
+        assert errors == []
+
+    # Found by the Linux corpus run (#30): once the stubs come before the
+    # gcc headers, these names must come from the stubs (nnn, jq, ...).
+    def test_stddef_max_align_t(self, tmp_path):
+        errors = _stub_only_errors(
+            tmp_path, '#include <stddef.h>\n'
+            '_Static_assert(_Alignof(max_align_t) >= _Alignof(long long), "");\n')
+        assert errors == []
+
+    @pytest.mark.parametrize('target', ['x86_64-pc-linux-gnu', 'x86_64-pc-windows-msvc'])
+    def test_float_limits_follow_the_target(self, tmp_path, target):
+        errors = _stub_only_errors(
+            tmp_path, '#include <float.h>\n'
+            '_Static_assert(DBL_MAX_EXP == 1024, "");\n'
+            '_Static_assert(DBL_MAX_10_EXP == 308, "");\n'
+            '_Static_assert(DBL_MIN_EXP == -1021, "");\n'
+            '_Static_assert(FLT_MAX_EXP == 128, "");\n'
+            '_Static_assert(LDBL_MANT_DIG >= DBL_MANT_DIG, "");\n'
+            'double d = DBL_MAX; long double l = LDBL_MAX; float f = FLT_TRUE_MIN;\n',
+            extra_args=['-target', target])
+        assert errors == []
+
+    # C standard headers that only gcc's own include directory supplied, so
+    # Windows (no compiler paths) could not find them (#34; nnn uses stdalign.h).
+    def test_c11_headers_from_the_compiler(self, tmp_path):
+        errors = _stub_only_errors(
+            tmp_path, '#include <stdalign.h>\n#include <stdnoreturn.h>\n#include <iso646.h>\n'
+            'alignas(16) char buf[16];\n'
+            '_Static_assert(alignof(long long) == _Alignof(long long), "");\n'
+            '_Static_assert(__alignas_is_defined && __alignof_is_defined, "");\n'
+            'noreturn void die(void);\n'
+            'int f(int a, int b) { return (a and b) or (not a) or (a bitand b)\n'
+            '  or (a bitor b) or (a xor b) or (compl a) or (a not_eq b); }\n'
+            'void g(int x) { x and_eq 1; x or_eq 2; x xor_eq 3; }\n')
+        assert errors == []
+
+    def test_stdarg_gnu_names_and_signal_handlers(self, tmp_path):
+        errors = _stub_only_errors(
+            tmp_path, '#include <stdarg.h>\n#include <signal.h>\n'
+            'void f(int n, ...) { va_list a, b; va_start(a, n); __va_copy(b, a);\n'
+            '  va_end(b); va_end(a); }\n'
+            '__gnuc_va_list g;\n'
+            'void h(void) { signal(SIGINT, SIG_IGN); signal(SIGINT, SIG_DFL);\n'
+            '  if (signal(SIGINT, SIG_IGN) == SIG_ERR) return; }\n')
+        assert errors == []
+
+
+# ---------------------------------------------------------------------------
+# Include search order: stubs before /usr/include; --no-system-includes is
+# stubs only (#26)
+# ---------------------------------------------------------------------------
+
+def _included_files(tmp_path, source, **kwargs):
+    src = tmp_path / 'inc.c'
+    src.write_text(source, encoding='utf-8')
+    tu, _ = y2038detect._parse_tu(str(src), **kwargs)
+    files = [os.path.normcase(os.path.abspath(str(i.include))) for i in tu.get_includes()]
+    errors = [d.spelling for d in tu.diagnostics
+              if d.severity >= y2038detect.clang.cindex.Diagnostic.Error]
+    return files, errors
+
+
+def _in_stubs(path):
+    stubs = os.path.normcase(os.path.abspath(y2038detect._STUBS_DIR))
+    return path.startswith(stubs + os.sep)
+
+
+class TestIncludeSearchOrder:
+    def test_no_system_includes_reads_only_the_stubs(self, tmp_path):
+        # --no-system-includes means "bundled stubs only" (README). libclang's
+        # own default paths (/usr/include on Linux) must not be searched
+        # either; <semaphore.h> has no stub, so it must not be found at all.
+        files, errors = _included_files(
+            tmp_path, '#include <stdio.h>\n#include <semaphore.h>\n',
+            system_includes=False)
+        assert files and all(_in_stubs(f) for f in files)
+        assert any("'semaphore.h' file not found" in e for e in errors)
+
+    def test_user_include_dir_still_works_without_system_includes(self, tmp_path):
+        inc = tmp_path / 'userinc'
+        inc.mkdir()
+        (inc / 'myuser.h').write_text('typedef long my_user_t;\n', encoding='utf-8')
+        files, errors = _included_files(
+            tmp_path, '#include <myuser.h>\nmy_user_t x;\n',
+            extra_args=[f'-I{inc}'], system_includes=False)
+        assert errors == []
+        assert any(f.endswith('myuser.h') for f in files)
+
+    def test_user_include_dir_comes_before_the_stubs(self, tmp_path):
+        inc = tmp_path / 'userinc'
+        inc.mkdir()
+        (inc / 'stdio.h').write_text('typedef int user_stdio_t;\n', encoding='utf-8')
+        files, errors = _included_files(
+            tmp_path, '#include <stdio.h>\nuser_stdio_t x;\n',
+            extra_args=[f'-I{inc}'], system_includes=False)
+        assert errors == []
+        assert files == [os.path.normcase(str(inc / 'stdio.h'))]
+
+    @pytest.mark.skipif(not y2038detect._compiler_includes(),
+                        reason='needs system headers found through a compiler (Linux/macOS)')
+    def test_stubs_and_compiler_headers_agree_on_size_t(self, tmp_path):
+        # With system headers on Linux, <stdio.h> comes from the stubs (they
+        # come before /usr/include, on purpose). Before #30, <stddef.h> came
+        # from gcc's own directory, and before #26 their size_t typedefs
+        # clashed.
+        files, errors = _included_files(
+            tmp_path, '#include <stdio.h>\n#include <stddef.h>\nsize_t n;\n')
+        assert errors == []
+        assert _in_stubs(files[0])              # <stdio.h> itself
+
+    # The compiler's own directories (gcc's /usr/lib/gcc/.../include) come
+    # after the stubs: they only fill in headers the stubs lack, such as
+    # the *intrin.h headers (#30). A fake compiler directory
+    # makes these tests run the same on every platform.
+
+    def _fake_compiler_dir(self, tmp_path, monkeypatch):
+        cc = tmp_path / 'fakecc'
+        cc.mkdir()
+        (cc / 'stddef.h').write_text('typedef int fake_cc_stddef_t;\n', encoding='utf-8')
+        (cc / 'onlycc.h').write_text('typedef int only_cc_t;\n', encoding='utf-8')
+        monkeypatch.setattr(y2038detect, '_compiler_includes', lambda: (str(cc),))
+        return cc
+
+    def test_stubs_come_before_compiler_headers(self, tmp_path, monkeypatch):
+        self._fake_compiler_dir(tmp_path, monkeypatch)
+        files, errors = _included_files(tmp_path, '#include <stddef.h>\nsize_t n;\n')
+        assert errors == []
+        assert _in_stubs(files[0])
+
+    def test_compiler_headers_fill_in_what_the_stubs_lack(self, tmp_path, monkeypatch):
+        cc = self._fake_compiler_dir(tmp_path, monkeypatch)
+        files, errors = _included_files(tmp_path, '#include <onlycc.h>\nonly_cc_t x;\n')
+        assert errors == []
+        assert files == [os.path.normcase(str(cc / 'onlycc.h'))]
+
+    @pytest.mark.parametrize('target_args', [
+        ['-target', 'x86_64-pc-windows-msvc'],
+        ['--target=x86_64-pc-windows-msvc'],
+    ])
+    def test_target_drops_the_host_compiler_paths(self, tmp_path, monkeypatch, target_args):
+        # The host compiler's headers do not fit another target; with
+        # /usr/include among them, glibc's time_t (long) was read instead
+        # of the stubs' under a Windows target (#30).
+        self._fake_compiler_dir(tmp_path, monkeypatch)
+        files, errors = _included_files(tmp_path, '#include <onlycc.h>\n',
+                                        extra_args=target_args)
+        assert any("'onlycc.h' file not found" in e for e in errors)
+
+    @pytest.mark.skipif(not y2038detect._compiler_includes(),
+                        reason='needs system headers found through a compiler (Linux/macOS)')
+    def test_real_compiler_stddef_comes_after_the_stubs(self, tmp_path):
+        files, errors = _included_files(tmp_path, '#include <stddef.h>\nsize_t n;\n')
+        assert errors == []
+        assert _in_stubs(files[0])
+
+
+# ---------------------------------------------------------------------------
 # Robustness: unknown libclang TypeKind, and per-file error isolation
 # ---------------------------------------------------------------------------
 
@@ -2378,6 +2644,110 @@ class _FakeUnknownKindType:
     @property
     def kind(self):
         raise ValueError('Unknown template argument kind 32')
+
+
+# The way glibc declares the time types: time_t and the struct fields use
+# __time_t, which is 'long' on LP64, and st_mtime is a macro for
+# st_mtim.tv_sec. Written into the test file itself (no #include), so the
+# stubs and the host's headers play no part.
+_GLIBC_LIKE = (
+    'typedef long __time_t;\n'
+    'typedef __time_t time_t;\n'
+    'struct timespec { __time_t tv_sec; long tv_nsec; };\n'
+    'struct stat { struct timespec st_mtim; struct timespec st_atim; };\n'
+    '#define st_mtime st_mtim.tv_sec\n'
+    '#define st_atime st_atim.tv_sec\n'
+    'time_t time(time_t *);\n'
+)
+
+# 'long' is 64 bits on this target, as on 64-bit Linux, whatever the host.
+_LP64_ARGS = ['-target', 'x86_64-pc-linux-gnu']
+
+
+def _scan_system_like(tmp_path, code, strict=False):
+    src = tmp_path / 'sys_like.c'
+    src.write_text(code, encoding='utf-8')
+    return y2038detect.scan(str(src), _LP64_ARGS, system_includes=False,
+                            strict=strict)
+
+
+class TestSystemHeaderTimeTypes:
+    """Detection does not depend on the stubs' time_t (#29).
+
+    With the system's own headers (glibc, FreeBSD, macOS, MSVC) time_t and
+    the struct fields are declared through internal typedefs, time_t may be
+    'long', and st_mtime may be a macro.
+    """
+
+    # Item 1: the internal typedefs count as time_t
+
+    def test_glibc_time_t_field_cast_to_int(self, tmp_path):
+        issues = _scan_system_like(tmp_path, _GLIBC_LIKE +
+            'int f(struct timespec *ts) { return (int)ts->tv_sec; }\n')
+        assert len(issues) == 1
+        assert "explicit conversion of time_t to 'int'" in issues[0].message
+
+    def test_glibc_time_t_field_implicit_to_int(self, tmp_path):
+        issues = _scan_system_like(tmp_path, _GLIBC_LIKE +
+            'int f(struct timespec *ts) { int x = ts->tv_sec; return x; }\n')
+        assert len(issues) == 1
+        assert "implicit conversion of time_t to 'int'" in issues[0].message
+
+    @pytest.mark.parametrize('typedef_name', ['__time_t', '__darwin_time_t', '__time64_t'])
+    def test_internal_time_typedefs(self, tmp_path, typedef_name):
+        # __time_t: glibc and FreeBSD; __darwin_time_t: macOS;
+        # __time64_t: MSVC (struct _stat64 and friends)
+        code = (f'typedef long long {typedef_name};\n'
+                f'struct s {{ {typedef_name} sec; }};\n'
+                'int f(struct s *p) { return (int)p->sec; }\n')
+        issues = _scan_system_like(tmp_path, code)
+        assert len(issues) == 1
+
+    # Item 3: time_t to time_t is not a narrowing, even when time_t is
+    # 'long' and --strict treats 'long' as narrow
+
+    def test_strict_time_t_copy_not_flagged(self, tmp_path):
+        issues = _scan_system_like(tmp_path, _GLIBC_LIKE +
+            'void f(void) { time_t t = time(0); time_t u = t; (void)u; }\n',
+            strict=True)
+        assert issues == []
+
+    def test_strict_internal_typedef_to_time_t_not_flagged(self, tmp_path):
+        issues = _scan_system_like(tmp_path, _GLIBC_LIKE +
+            'time_t f(struct timespec *ts) { return ts->tv_sec; }\n',
+            strict=True)
+        assert issues == []
+
+    def test_strict_compound_assignment_to_time_t_not_flagged(self, tmp_path):
+        issues = _scan_system_like(tmp_path, _GLIBC_LIKE +
+            'time_t f(struct timespec *ts) { time_t a = 0; a += ts->tv_sec; return a; }\n',
+            strict=True)
+        assert issues == []
+
+    def test_strict_still_flags_int(self, tmp_path):
+        issues = _scan_system_like(tmp_path, _GLIBC_LIKE +
+            'int f(void) { time_t t = time(0); int x = t; return x; }\n',
+            strict=True)
+        assert len(issues) == 1
+        assert "to 'int'" in issues[0].message
+
+    # Item 4: the message names the field as written in the source
+
+    def test_strict_st_mtime_macro_named_as_written(self, tmp_path):
+        issues = _scan_system_like(tmp_path, _GLIBC_LIKE +
+            'time_t f(struct stat *st) { return st->st_mtime; }\n',
+            strict=True)
+        messages = [i.message for i in issues]
+        assert len(messages) == 1
+        assert "field 'st_mtime'" in messages[0]
+
+    def test_strict_st_mtim_direct_named_as_written(self, tmp_path):
+        issues = _scan_system_like(tmp_path, _GLIBC_LIKE +
+            'time_t f(struct stat *st) { return st->st_mtim.tv_sec; }\n',
+            strict=True)
+        messages = [i.message for i in issues]
+        assert len(messages) == 1
+        assert "field 'st_mtim'" in messages[0]
 
 
 class TestUnknownTypeKind:

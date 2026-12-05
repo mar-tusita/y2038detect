@@ -6,6 +6,9 @@
 #ifndef CLOCKS_PER_SEC
 #define CLOCKS_PER_SEC 1000000
 #endif
+/* long long on every target, unlike size_t (stddef.h): the detection relies
+   on time_t being a type of its own. With time_t == long (as in glibc on
+   LP64), `long t = time(NULL);` has no conversion in the AST (#26). */
 typedef long long time_t;
 typedef long long clock_t;
 

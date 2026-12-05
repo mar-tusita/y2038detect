@@ -8,13 +8,14 @@ on:
 
 jobs:
   test:
-    name: Test on ${{ matrix.os }}
+    name: Test on ${{ matrix.os }} / Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ['3.12']
+        # 3.10 is the oldest version pyproject.toml supports (requires-python)
+        python-version: ['3.10', '3.12']
 
     steps:
       - uses: actions/checkout@v6

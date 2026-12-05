@@ -24,5 +24,3 @@ Thumbs.db
 # Evaluation — cloned repos (large, not committed)
 evaluation/repos/
 
-# Evaluation — external tools built for comparison (e.g. y2k38-checker), not committed
-evaluation/tools/

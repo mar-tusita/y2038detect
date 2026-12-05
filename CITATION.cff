@@ -12,8 +12,8 @@ authors:
     affiliation: "Osaka University of Medical Sciences, Japan"
     orcid: "https://orcid.org/0000-0002-8014-4092"
 # Update version and date-released at every release (with _version.py and CHANGELOG.md).
-version: "0.9.4"
-date-released: "2026-09-30"
+version: "0.9.5"
+date-released: "2026-12-05"
 license: BSD-2-Clause
 repository-code: "https://github.com/mar-tusita/y2038detect"
 url: "https://mar-tusita.github.io/y2038detect/"

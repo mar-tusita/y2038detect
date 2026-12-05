@@ -97,7 +97,7 @@ python y2038detect.py src/
 | `-I DIR` | インクルードパスの追加（複数指定可） |
 | `-D MACRO` | プリプロセッサマクロの定義（例: `-DFOO` `-DFOO=1`）（複数指定可） |
 | `-U MACRO` | プリプロセッサマクロの未定義化（例: `-U_WIN32`）（複数指定可） |
-| `--target TRIPLE` | libclang に渡すターゲットトリプル（例: `x86_64-pc-linux-gnu`） |
+| `--target TRIPLE` | libclang に渡すターゲットトリプル（例: `x86_64-pc-windows-msvc`）。指定すると、実行している環境のコンパイラのヘッダは使わない（[Windows や 32 ビット環境で問題になるかを確かめる](#windows-や-32-ビット環境で問題になるかを確かめる)） |
 | `-X FLAG` | 任意の clang フラグを libclang に直接渡す（複数指定可）。`-` で始まる値は `=` で繋ぐ（例: `-X=-ferror-limit=0`） |
 | `--compile-commands FILE` | `compile_commands.json` のパスを指定（後述） |
 | `--exclude PATTERN` | ディレクトリスキャン時に除外するパターン（複数指定可、後述） |
@@ -106,7 +106,7 @@ python y2038detect.py src/
 | `--no-color` | カラー出力を強制 OFF（`NO_COLOR` 環境変数をセットしても同様） |
 | `--format FORMAT` | 出力形式：`default`（GCC スタイル）または `github`（GitHub Actions アノテーション）。省略時は `GITHUB_ACTIONS` 環境変数で自動判定 |
 | `--json` | 結果を JSON 形式で出力 |
-| `--no-system-includes` | コンパイラ自動検出によるシステムヘッダを使わず、同梱スタブのみで解析する |
+| `--no-system-includes` | システムヘッダ（コンパイラから自動取得したものと、`/usr/include` など libclang 自身の既定の探索先）を使わず、同梱スタブと `-I` で指定したパスだけで解析する |
 | `--show-parse-errors` | libclang のパースエラー（`#include` が見つからない等を含む）を stderr に出力する（デフォルト: 非表示）。出力するだけで、解析結果は変わらない |
 | `--strict` | すべてのヒューリスティック抑制を無効化する（後述） |
 | `--version` | バージョンを表示して終了 |
@@ -140,8 +140,21 @@ python y2038detect.py --compile-commands compile_commands.json src/
 ツールは以下の優先順位でインクルードパスを解決します：
 
 1. **ユーザー指定の `-I`**（最優先）
-2. **システムヘッダ**（Linux / macOS で gcc / clang が見つかれば自動取得）
-3. **同梱スタブ**（`_stubs/` ディレクトリ）— 最終手段
+2. **`compile_commands.json` のファイルごとのフラグ**（`--compile-commands` を指定したとき）
+3. **同梱スタブ**（`_stubs/` ディレクトリ）
+4. **システムヘッダ**（`/usr/include` など。Windows では、Visual Studio・Windows SDK があればそのヘッダ）
+5. **コンパイラ固有のヘッダ**（gcc の intrin 系ヘッダなど。Linux / macOS で gcc / clang が見つかれば自動取得）
+
+同梱スタブにあるヘッダ（`time.h`・`sys/stat.h`・`stddef.h` など）は、システムやコンパイラのものより優先されます。
+解析する `time_t` の型を、環境によらず 64 ビット（`long long`）に揃えるためです。
+スタブに無いヘッダは、システムやコンパイラのものを使います。
+`--target` を指定したときは、実行している環境のコンパイラのヘッダは使いません（別のターゲットには合わないため）。
+
+Windows では、Visual Studio と Windows SDK が入っていると、libclang がそのヘッダ（`windows.h`・`winsock2.h`・
+`sys/timeb.h` など）を自分で見つけて使います（`INCLUDE` 環境変数が無くても使います）。スタブに無いヘッダが読めるようになるので、
+入っていない PC より parse error が減り、検出が増えることがあります。そのぶん、`windows.h` を読むファイルの解析には時間がかかります。
+同じソースでも、Visual Studio の有無で結果が変わりうることに注意してください。スタブだけで解析したい（PC によらず同じ結果に
+したい）ときは `--no-system-includes` を付けます。
 
 ### FreeBSD 向けプログラムをスキャンする場合
 
@@ -212,6 +225,26 @@ python y2038detect.py -IC:\msys64\mingw64\include -IC:\msys64\mingw64\x86_64-w64
 # gcc / clang があれば自動でシステムヘッダを使う
 python y2038detect.py src/timer.c
 ```
+
+#### Windows や 32 ビット環境で問題になるかを確かめる
+
+`long` の幅は、解析するターゲット（既定では実行している環境）で決まります。64 ビットの Linux・macOS では
+`long` が 64 ビットなので、`long t = time(NULL);` は問題として報告しません（`--strict` を付けると報告します）。
+Windows や 32 ビットの環境では `long` が 32 ビットなので、2038 年以降に値が切り詰められます。
+
+Linux・macOS で、Windows や 32 ビットの環境に持っていったときに問題になる箇所も調べるには、`--target` で
+ターゲットを指定します。
+
+```bash
+# 64 ビット Windows（long が 32 ビット）として解析する
+python y2038detect.py --target x86_64-pc-windows-msvc src/
+
+# 32 ビット Linux として解析する
+python y2038detect.py --target i686-pc-linux-gnu src/
+```
+
+`time_t` は、指定したターゲットでも同梱スタブの 64 ビット（`long long`）のまま解析されるので、
+`long` などへの代入が切り詰めとして報告されます。
 
 ### プロジェクト固有のヘッダがある場合
 
@@ -476,7 +509,7 @@ int h = (int)(seconds / secs_hour);   /* 警告なし */
 ```yaml
 repos:
   - repo: https://github.com/mar-tusita/y2038detect
-    rev: v0.9.4
+    rev: v0.9.5
     hooks:
       - id: y2038detect
 ```
@@ -499,7 +532,7 @@ pre-commit install
 ```yaml
 repos:
   - repo: https://github.com/mar-tusita/y2038detect
-    rev: v0.9.4
+    rev: v0.9.5
     hooks:
       - id: y2038detect
         args: [--compile-commands, build/compile_commands.json]

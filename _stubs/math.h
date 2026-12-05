@@ -5,6 +5,11 @@
 #ifndef INFINITY
 #define INFINITY (__builtin_inff())
 #endif
+#ifndef HUGE_VAL
+#define HUGE_VAL  (__builtin_huge_val())
+#define HUGE_VALF (__builtin_huge_valf())
+#define HUGE_VALL (__builtin_huge_vall())
+#endif
 #define isnan(x)    __builtin_isnan(x)
 #define isinf(x)    __builtin_isinf(x)
 #define isnormal(x) __builtin_isnormal(x)
